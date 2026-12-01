@@ -1,0 +1,6 @@
+# Binarios generados por make
+/rw
+/rw_tsan
+/rw_asan
+tests/test_*
+!tests/test_*.cpp

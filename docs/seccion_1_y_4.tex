@@ -1,0 +1,363 @@
+% =============================================================================
+% seccion_1_y_4.tex — Informe Tarea 2 SO (Lectores/Escritores), 2026.
+% Secciones 1 (Arquitectura y equipo) y 4 (Verificador e invariantes).
+%
+% Fragmento para \input{} desde el documento maestro. Paquetes requeridos en
+% el preámbulo del maestro:
+%   \usepackage[utf8]{inputenc}  % (innecesario con LuaLaTeX/XeLaTeX)
+%   \usepackage[spanish]{babel}
+%   \usepackage{amsmath,amssymb}
+%   \usepackage{booktabs}
+%   \usepackage{array}
+%   \usepackage[T1]{fontenc}    % llaves y guiones bajos en \texttt
+% El fragmento activa \emergencystretch y \sloppy localmente para que los identificadores
+% largos en \texttt no desborden el margen.
+% La numeración "1" y "4" depende del orden de \section en el maestro; las
+% etiquetas \label permiten referenciarlas con \ref sin fijar el número.
+% =============================================================================
+
+\begingroup
+\setlength{\emergencystretch}{3em}\sloppy
+
+\section{Distribución arquitectónica y flujo de integración}
+\label{sec:arquitectura}
+
+\subsection{Reparto de responsabilidades}
+
+El trabajo se dividió entre tres integrantes siguiendo un criterio de
+\emph{propiedad exclusiva de archivos}: cada archivo fuente tiene un único
+responsable, y ningún integrante modifica archivos ajenos salvo por acuerdo
+explícito. La Tabla~\ref{tab:equipo} resume la asignación.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.22\linewidth}p{0.40\linewidth}p{0.30\linewidth}@{}}
+    \toprule
+    \textbf{Integrante} & \textbf{Archivos} & \textbf{Requisitos} \\
+    \midrule
+    1 --- Núcleo, verificador y QA
+      & \texttt{control\_rw.hpp}, \texttt{verificador.hpp},
+        \texttt{verificador.cpp}, \texttt{rw.cpp}, \texttt{Makefile},
+        \texttt{tests/}
+      & R1, R2, R6, E1, E2 \\
+    2 --- Parte~I (monitor)
+      & \texttt{monitor\_rw.hpp}, \texttt{monitor\_rw.cpp}
+      & Monitor con \texttt{std::mutex} y \texttt{std::condition\_variable};
+        políticas \texttt{lectores}, \texttt{escritores}, \texttt{fifo}; traza \\
+    3 --- Parte~II (atómicos)
+      & \texttt{control\_atomico\_rw.hpp}, \texttt{control\_atomico\_rw.cpp},
+        \texttt{run\_benchmarks.py}
+      & Control con \texttt{std::atomic} (prioridad a escritores);
+        estadísticas de fallos; mediciones \\
+    \bottomrule
+  \end{tabular}
+  \caption{Asignación de archivos y requisitos por integrante.}
+  \label{tab:equipo}
+\end{table}
+
+El Integrante~1 entregó al inicio \emph{stubs} mínimos compilables de
+\texttt{monitor\_rw.*} y \texttt{control\_atomico\_\allowbreak rw.*}, de modo que el
+binario \texttt{./rw} compilara desde el primer día y los Integrantes~2 y~3
+pudieran trabajar en paralelo sobre una base ejecutable, sin bloquearse
+mutuamente.
+
+\subsection{Aislamiento de interfaces}
+
+El acoplamiento entre las tres partes se reduce a un único archivo de
+contrato, \texttt{include/\allowbreak control\_rw.hpp}, cuya modificación requiere acuerdo
+de los tres integrantes. Este archivo fija:
+
+\begin{itemize}
+  \item La interfaz abstracta \texttt{ControlRW}, con cuatro métodos virtuales
+        puros: \texttt{entrar\_lectura()}, \texttt{salir\_lectura()},
+        \texttt{entrar\_escritura()} y \texttt{salir\_escritura()}. El
+        programa principal opera exclusivamente a través de esta interfaz;
+        \texttt{MonitorRW} y \texttt{ControlAtomicoRW} son implementaciones
+        intercambiables seleccionadas por el argumento \texttt{modo}.
+  \item Los tipos de la traza (\texttt{Politica}, \texttt{Tipo},
+        \texttt{Accion} y \texttt{AnotacionTraza}), compartidos por el monitor
+        que la produce y el verificador que la consume.
+  \item La estructura \texttt{EstadisticasAtomicas}, que define los contadores
+        de fallos que la Parte~II debe reportar.
+  \item El identificador lógico \texttt{extern thread\_local int id\_hebra},
+        definido en \texttt{rw.cpp} (lectoras $0,\dots,L-1$; escritoras
+        $L,\dots,L+E-1$), que permite al monitor etiquetar cada anotación sin
+        recibir parámetros adicionales.
+\end{itemize}
+
+Una decisión de diseño central es la \emph{separación entre sincronización y
+observación}: las implementaciones de \texttt{ControlRW} solo sincronizan;
+no acceden al registro compartido ni realizan las pausas simuladas. El
+registro, las pausas y los contadores de diagnóstico residen en
+\texttt{rw.cpp}, fuera del control. Así, el arnés de prueba es idéntico para
+ambos modos y un error en una implementación no puede ``maquillar'' su propia
+verificación. Del mismo modo, \texttt{verificar\_traza} es una función pura
+(no depende de estado global), lo que permite probarla con trazas sintéticas
+sin necesidad de un monitor funcional.
+
+\subsection{Flujo de integración}
+
+La integración siguió las etapas siguientes:
+
+\begin{enumerate}
+  \item \textbf{Contratos.} Se fijaron \texttt{control\_rw.hpp} y las firmas
+        de los constructores
+        (\texttt{MonitorRW(Politica p, bool habilitar\_traza = true)} y
+        \texttt{ControlAtomicoRW()}), junto con los \emph{stubs}.
+  \item \textbf{Desarrollo en paralelo.} El Integrante~1 implementó el arnés
+        (validación de argumentos sin desbordamiento con signo, creación de
+        hebras con \emph{rollback} ante \texttt{std::system\_error}, barrera de
+        arranque, métricas de tiempo) y el verificador; los Integrantes~2 y~3
+        implementaron sus controles contra la interfaz.
+  \item \textbf{Pruebas unitarias aisladas.} Cada \texttt{tests/test\_*.cpp}
+        se compila como binario independiente con su propio \texttt{main()},
+        sin enlazar \texttt{rw.cpp}. El verificador se valida con trazas
+        construidas a mano que contienen violaciones conocidas de cada regla.
+  \item \textbf{Integración y análisis dinámico.} El \texttt{Makefile} produce
+        \texttt{./rw} (\texttt{-O2}), \texttt{rw\_tsan}
+        (\texttt{-fsanitize=thread}) y \texttt{rw\_asan}
+        (\texttt{-fsanitize=address,\allowbreak undefined}). El criterio de aceptación de
+        una ejecución es el código de salida: $0$ si
+        \texttt{correcto=SI} y \texttt{politica\_ok=SI}; $2$ en caso
+        contrario; $1$ ante error de argumentos o de creación de hebras.
+\end{enumerate}
+
+% -----------------------------------------------------------------------------
+
+\section{Verificador e invariantes}
+\label{sec:verificador}
+
+La corrección se evalúa en dos niveles independientes: (i) invariantes de
+\emph{seguridad} sobre el registro compartido, observadas en tiempo de
+ejecución mediante contadores atómicos (R2); y (ii) cumplimiento de la
+\emph{política de prioridad}, verificado a posteriori sobre la traza del
+monitor (R6).
+
+\subsection{Invariantes del registro compartido (R2)}
+
+El registro compartido es
+\texttt{struct Registro \{ long version; long doble\_version; \}}, ambos
+inicializados en $0$ y accedidos \emph{sin} atomicidad, de modo que cualquier
+falla del control de acceso se manifieste como corrupción observable o como
+carrera de datos detectable. Cada escritora ejecuta, dentro de su intervalo
+admitido, $\mathit{version} \leftarrow \mathit{version}+1$ y luego
+$\mathit{doble\_version} \leftarrow 2\cdot\mathit{version}$; cada lectora lee
+ambos campos.
+
+Sean $R(t)$ y $W(t)$ el número de lectoras y escritoras dentro de su intervalo
+admitido en el instante $t$. Se exigen las siguientes invariantes:
+
+\begin{description}
+  \item[(I1) Exclusión mutua.]
+    \begin{equation}
+      \forall t:\; W(t) \le 1 \;\wedge\; \bigl(W(t) = 1 \Rightarrow R(t) = 0\bigr).
+      \label{eq:I1}
+    \end{equation}
+  \item[(I2) Consistencia observada.] Toda lectura satisface
+    \begin{equation}
+      \mathit{doble\_version} = 2\cdot\mathit{version}.
+      \label{eq:I2}
+    \end{equation}
+  \item[(I3) Ausencia de pérdidas.] Al terminar todas las hebras,
+    \begin{equation}
+      \mathit{version} = E K \;\wedge\; \mathit{doble\_version} = 2 E K.
+      \label{eq:I3}
+    \end{equation}
+\end{description}
+
+(I1) implica (I2) e (I3): si ninguna lectora coexiste con una escritora, nunca
+se observa el estado intermedio entre ambas asignaciones; y si las escritoras
+se excluyen entre sí, ninguno de los $E\cdot K$ incrementos se pierde por
+intercalación de lectura-modificación-escritura.
+
+\paragraph{Instrumentación.} Los diagnósticos se implementan con
+\texttt{std::atomic} en el arnés, independientes de \texttt{ControlRW}:
+
+\begin{itemize}
+  \item \texttt{lectoras\_dentro} y \texttt{escritoras\_dentro} se incrementan
+        al entrar al intervalo admitido y se decrementan al salir. Una
+        escritora registra un \emph{solapamiento} si, tras su incremento,
+        $\mathit{escritoras\_dentro} > 1$ o $\mathit{lectoras\_dentro} \ne 0$;
+        una lectora, si $\mathit{escritoras\_dentro} \ne 0$. Este es un patrón
+        tipo Dekker (\emph{store} propio y luego \emph{load} ajeno), correcto
+        solo bajo el orden por defecto \texttt{memory\_order\_seq\_cst}: si dos
+        intervalos se solapan efectivamente, al menos una de las dos hebras
+        observa el incremento de la otra. Con un orden más débil (p.\,ej.\
+        \emph{acquire/release}) ambas cargas podrían leer valores antiguos y
+        el solapamiento pasaría inadvertido.
+  \item \texttt{inconsistencias} cuenta lecturas que violan (I2).
+  \item \texttt{max\_lectoras\_simultaneas} se mantiene con un bucle
+        \texttt{compare\_exchange\_weak} y acota inferiormente el paralelismo
+        de lectura efectivamente alcanzado.
+\end{itemize}
+
+El programa reporta \texttt{correcto=SI} si y solo si
+\[
+  \mathit{version} = EK \;\wedge\; \mathit{doble\_version} = 2EK \;\wedge\;
+  \mathit{inconsistencias} = 0 \;\wedge\; \mathit{solapamientos} = 0 .
+\]
+Los productos $EK$ y $2EK$ se validan sin desbordamiento con signo durante el
+análisis de argumentos, comparando $K$ contra
+$\lfloor \texttt{LONG\_MAX} / 2E \rfloor$ y
+$\lfloor \texttt{LONG\_MAX} / (L+E) \rfloor$, lo cual es seguro porque
+$1 \le L+E \le 1000$.
+
+\subsection{Máquina de estados del verificador de trazas (R6)}
+
+En modo \texttt{cond} con traza habilitada, el monitor registra cada evento
+como una anotación $(h, \tau, a, n)$: hebra, tipo
+$\tau \in \{\text{Lectora}, \text{Escritora}\}$, acción
+$a \in \{\text{Pide}, \text{Entra}, \text{Sale}\}$ y turno $n$ (relevante
+solo en FIFO). La función \texttt{verificar\_traza} recorre la traza una vez,
+en tiempo $O(|T|)$ esperado, y mantiene:
+
+\begin{itemize}
+  \item un estado por hebra
+        $\sigma(h) \in \{\textsc{Libre}, \textsc{Pendiente}, \textsc{Activa}\}$
+        junto con su tipo;
+  \item contadores globales $r_a, w_a$ (lectoras/escritoras activas:
+        \emph{Entra} sin \emph{Sale}), $r_p, w_p$ (pendientes: \emph{Pide} sin
+        \emph{Entra}) y $k$ (número de \emph{Entra} vistos).
+\end{itemize}
+
+\paragraph{Buena formación.} Antes de las reglas de política se exige que cada
+hebra recorra el ciclo
+$\textsc{Libre} \xrightarrow{\text{Pide}} \textsc{Pendiente}
+\xrightarrow{\text{Entra}} \textsc{Activa} \xrightarrow{\text{Sale}}
+\textsc{Libre}$ y que su tipo sea constante. Cualquier otra transición (p.\,ej.\
+\emph{Entra} sin \emph{Pide}) es una violación. Esto impide que una traza
+malformada produzca contadores negativos y falsos positivos en las reglas
+siguientes.
+
+\paragraph{Reglas de admisión.} La Tabla~\ref{tab:reglas} indica la guarda que
+debe cumplirse en cada \emph{Entra}, según el tipo y la política.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}l>{$}l<{$}>{$}l<{$}@{}}
+    \toprule
+    \textbf{Política} & \text{\textbf{Entra de lectora}} &
+                        \text{\textbf{Entra de escritora}} \\
+    \midrule
+    Todas       & w_a = 0              & r_a = 0 \wedge w_a = 0 \\
+    Lectores    & \text{(sin guarda adicional)} & r_p = 0 \\
+    Escritores  & w_p = 0              & \text{(sin guarda adicional)} \\
+    FIFO        & n = k                & n = k \\
+    \bottomrule
+  \end{tabular}
+  \caption{Guardas verificadas en cada anotación \emph{Entra}. Las de cada
+           política se suman a las comunes.}
+  \label{tab:reglas}
+\end{table}
+
+Para la política \texttt{lectores} existe además una regla de
+\emph{progreso inmediato} evaluada en \emph{Pide}: si una lectora pide acceso
+cuando $w_a = 0$, la anotación \emph{inmediatamente siguiente} de la traza
+debe ser su propio \emph{Entra}. Esta regla captura que, con prioridad a
+lectores, una lectora nunca debe esperar si no hay escritora dentro (aunque
+haya escritoras esperando), y presupone que el monitor registra \emph{Pide} y
+\emph{Entra} dentro de la misma sección crítica de su \emph{mutex}.
+
+Tras validar la guarda, la transición actualiza el estado:
+\emph{Pide} incrementa $r_p$ o $w_p$; \emph{Entra} decrementa el contador
+pendiente, incrementa el activo y $k$; \emph{Sale} decrementa el activo. El
+verificador se detiene en la primera violación y reporta su índice y la regla
+incumplida (\texttt{error\_traza\_indice}, \texttt{error\_traza\_regla}),
+con \texttt{politica\_ok=NO}.
+
+\subsection{Métricas de evidencia}
+
+Que una traza no viole ninguna regla no demuestra que la política haya sido
+\emph{ejercitada}: con poca contención, las tres políticas producen trazas
+indistinguibles. Por ello el verificador calcula un indicador
+\texttt{evidencia} que cuenta los eventos en que la política efectivamente
+discriminó:
+
+\begin{itemize}
+  \item \textbf{Lectores:} número de \emph{Entra} de lectoras con $w_p > 0$.
+        Cada uno es una lectora que adelantó a una escritora en espera, es
+        decir, la preferencia por lectores en acción.
+  \item \textbf{Escritores:} número de \emph{Pide} de lectoras con $w_p > 0$.
+        Como la regla prohíbe a esas lectoras entrar mientras persistan
+        escritoras pendientes, cada evento es una situación en que la
+        prioridad a escritores fue puesta a prueba.
+  \item \textbf{FIFO:} número de \emph{Entra} de lectoras con $r_a > 0$ (antes
+        de contar la actual). Muestra que el orden FIFO no degeneró en
+        serialización total: lectoras consecutivas en la cola siguen
+        compartiendo el recurso.
+\end{itemize}
+
+Una ejecución con \texttt{politica\_ok=SI} y \texttt{evidencia=0} debe
+interpretarse como \emph{no concluyente} respecto de la política, y motiva
+repetir el experimento con mayor contención (más hebras, $K$ mayor o
+duraciones más largas).
+
+\subsection{Limitaciones del análisis dinámico}
+
+La evidencia reunida (contadores R2, verificador R6 y ejecuciones sin alertas
+bajo ThreadSanitizer y AddressSanitizer) es \emph{empírica}. En particular,
+\textbf{cero alertas de ThreadSanitizer no constituyen una demostración de
+ausencia de carreras de datos}, por las siguientes razones:
+
+\begin{enumerate}
+  \item \textbf{Cobertura de una sola ejecución.} TSan es un detector
+        dinámico basado en la relación \emph{happens-before}: analiza
+        únicamente los accesos de la intercalación que efectivamente ocurrió.
+        Una carrera presente en el código pero cuyos accesos no se ejecutaron
+        concurrentemente en esa corrida no se reporta. El número de
+        intercalaciones posibles crece exponencialmente con $L+E$ y $K$, y la
+        planificación del sistema operativo no garantiza explorar las
+        problemáticas.
+  \item \textbf{Perturbación del planificador.} La instrumentación ralentiza
+        el programa en un orden de magnitud y altera los tiempos relativos
+        entre hebras. Una ventana de carrera estrecha en el binario
+        \texttt{-O2} puede no materializarse en \texttt{rw\_tsan}, y
+        viceversa.
+  \item \textbf{Historial acotado.} TSan conserva para cada palabra de memoria
+        solo un número fijo de accesos recientes (celdas \emph{shadow}) y un
+        historial limitado de eventos de sincronización. Accesos antiguos
+        pueden ser desalojados antes de compararse con un acceso conflictivo
+        posterior.
+  \item \textbf{Carreras frente a errores de atomicidad.} TSan detecta
+        accesos no sincronizados a memoria no atómica, pero no violaciones de
+        lógica construidas enteramente con operaciones atómicas correctas. Un
+        control basado en CAS que admita a una lectora y una escritora a la
+        vez, o un monitor que infrinja la prioridad, o que produzca
+        inanición, no genera ninguna alerta si cada acceso individual está
+        sincronizado. Estos errores solo los detectan las invariantes (I1)--(I3)
+        y el verificador R6, y estos también son muestrales.
+  \item \textbf{Soporte parcial del modelo de memoria.} TSan modela con
+        precisión \emph{mutex} y operaciones atómicas con orden explícito,
+        pero su soporte de \texttt{std::atomic\_thread\_fence} es incompleto,
+        y no explora los comportamientos que el modelo de memoria de C++ permite
+        pero el hardware x86-64 (TSO) no exhibe. Un error de ordenamiento
+        \texttt{relaxed} puede quedar oculto en x86-64 y manifestarse en
+        arquitecturas más débiles (ARM, POWER).
+\end{enumerate}
+
+Análogamente, los diagnósticos de R2 son muestrales: una inconsistencia solo
+se registra si una lectora lee \emph{justo} entre las dos asignaciones de una
+escritora, y \texttt{solapamientos} solo detecta superposiciones de los
+intervalos instrumentados. El verificador R6, por su parte, juzga la traza tal
+como el monitor la registró: su fidelidad depende de que cada anotación se
+emita dentro de la misma sección crítica que el cambio de estado que
+describe; en modo \texttt{atomic} no hay traza y la verificación de política
+se reduce a las estadísticas de fallos.
+
+En resumen, las herramientas empleadas tienen, en la práctica, pocos o ningún
+falso positivo, pero no son completas: pueden confirmar la \emph{presencia}
+de un error, no su \emph{ausencia}. Una garantía formal requeriría verificar
+todas las ejecuciones admitidas por el modelo de memoria de C++, ya sea por
+exploración exhaustiva acotada (p.\,ej.\ CDSChecker o GenMC sobre
+configuraciones pequeñas de $L$, $E$ y $K$), por verificación de modelos de
+una especificación abstracta (TLA$^+$) o por una demostración deductiva de
+(I1) como invariante inductiva del monitor. Para mitigar la incompletitud
+dentro del alcance de la tarea, la campaña de pruebas repite las ejecuciones
+con distintas combinaciones de parámetros, con duraciones nulas (máxima
+contención) y no nulas (ventanas de solapamiento amplias), y exige
+\texttt{evidencia}~$>0$ como indicio de que cada política fue efectivamente
+ejercitada.
+
+\endgroup
