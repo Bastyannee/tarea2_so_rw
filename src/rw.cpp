@@ -455,15 +455,22 @@ int main(int argc, char** argv) {
             std::printf("politica_ok=N/A (traza deshabilitada)\n");
         }
     } else {
+        // R10: contadores por causa, ya sumados (obtener_estadisticas() tras los join()).
         const EstadisticasAtomicas st = atomico->obtener_estadisticas();
-        std::printf("entradas_lectura=%ld entradas_escritura=%ld\n", st.entradas_lectura,
-                    st.entradas_escritura);
-        std::printf("fallos_lectura_escritora_activa=%ld\n", st.fallos_lectura_escritora_activa);
-        std::printf("fallos_lectura_escritora_pendiente=%ld\n",
-                    st.fallos_lectura_escritora_pendiente);
-        std::printf("fallos_lectura_contencion=%ld\n", st.fallos_lectura_contencion);
+        const long entradas_lec_esperadas = static_cast<long>(p.L) * p.K;
+        const bool estadisticas_ok = st.entradas_lectura == entradas_lec_esperadas &&
+                                     st.entradas_escritura == version_esperada;
+        std::printf("entradas_lectura=%ld (esperado %ld) entradas_escritura=%ld (esperado %ld)\n",
+                    st.entradas_lectura, entradas_lec_esperadas, st.entradas_escritura,
+                    version_esperada);
+        std::printf("estadisticas_ok=%s\n", si_no(estadisticas_ok));
+        std::printf("fallos_lectura_ocupado=%ld\n", st.fallos_lectura_ocupado);
+        std::printf("fallos_lectura_escritoras_esperando=%ld\n",
+                    st.fallos_lectura_escritoras_esperando);
+        std::printf("fallos_lectura_cas=%ld\n", st.fallos_lectura_cas);
         std::printf("fallos_escritura_ocupado=%ld\n", st.fallos_escritura_ocupado);
-        std::printf("fallos_escritura_contencion=%ld\n", st.fallos_escritura_contencion);
+        std::printf("fallos_escritura_cas=%ld\n", st.fallos_escritura_cas);
+        std::printf("fallos_totales=%ld\n", total_fallos(st));
     }
 
     return (correcto && politica_ok) ? 0 : 2;

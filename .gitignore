@@ -2,5 +2,12 @@
 /rw
 /rw_tsan
 /rw_asan
+tests/test_verificador
+# Cualquier otro binario de prueba (tests/test_*.cpp -> tests/test_*)
 tests/test_*
 !tests/test_*.cpp
+
+# Artefactos de compilación
+*.o
+*.out
+

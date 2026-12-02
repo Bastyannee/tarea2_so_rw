@@ -30,18 +30,53 @@ struct AnotacionTraza {
     long turno;
 };
 
-// Estadísticas del control basado en atómicos (Parte II, modo `atomic`).
-// Cada hebra acumula contadores locales y los vuelca con
-// ControlAtomicoRW::acumular_estadisticas_hebra() antes de terminar.
+// Estadísticas del control basado en atómicos (Parte II, modo `atomic`, R10).
+//
+// Un "intento de admisión" es una iteración del ciclo de reintento de
+// entrar_lectura()/entrar_escritura(). Cada intento termina en éxito (cuenta
+// en entradas_*) o en exactamente UNA causa de fallo (cuenta en fallos_*):
+//
+//   *_ocupado              el estado leído impide entrar porque el recurso está
+//                          ocupado: lectora -> hay escritora activa;
+//                          escritora -> hay escritora activa o lectoras activas.
+//   fallos_lectura_escritoras_esperando
+//                          (solo lectoras) no hay escritora activa, pero hay
+//                          escritoras esperando: la prioridad de escritores
+//                          actuó. Es la evidencia de R10.
+//   *_cas                  el estado leído permitía entrar, pero el CAS falló
+//                          (otra hebra cambió la palabra o fallo espurio de
+//                          compare_exchange_weak()).
+//
+// Precedencia (R10): si en un intento se cumple más de una causa, se cuenta
+// como *_ocupado. Orden de clasificación: ocupado > escritoras_esperando > cas.
+//
+// Protocolo de acumulación (contrato con rw.cpp):
+//   1. Cada hebra cuenta en variables locales (thread_local o locales del
+//      método), sin sincronización.
+//   2. Antes de terminar, la hebra llama UNA vez a
+//      ControlAtomicoRW::acumular_estadisticas_hebra(), que suma sus contadores
+//      locales al acumulado global (p. ej. std::atomic<long>::fetch_add) y los
+//      pone a cero. rw.cpp ya hace esta llamada al final de cada hebra.
+//   3. rw.cpp llama a obtener_estadisticas() solo después de todos los join();
+//      el join() garantiza que el acumulado incluye a todas las hebras.
+//
+// Consistencia esperada al final: entradas_lectura == L*K y
+// entradas_escritura == E*K (rw.cpp lo comprueba e informa).
 struct EstadisticasAtomicas {
-    long entradas_lectura = 0;               // entradas exitosas de lectoras
-    long entradas_escritura = 0;             // entradas exitosas de escritoras
-    long fallos_lectura_escritora_activa = 0;   // CAS/intento de lectora fallido: había escritora dentro
-    long fallos_lectura_escritora_pendiente = 0; // lectora cede: había escritora esperando (prioridad escritores)
-    long fallos_lectura_contencion = 0;         // CAS de lectora fallido por carrera con otra lectora
-    long fallos_escritura_ocupado = 0;          // CAS de escritora fallido: recurso ocupado
-    long fallos_escritura_contencion = 0;       // CAS de escritora fallido por carrera con otra escritora
+    long entradas_lectura = 0;                     // admisiones exitosas de lectoras
+    long entradas_escritura = 0;                   // admisiones exitosas de escritoras
+    long fallos_lectura_ocupado = 0;               // lectora: escritora activa
+    long fallos_lectura_escritoras_esperando = 0;  // lectora: escritoras esperando (evidencia)
+    long fallos_lectura_cas = 0;                   // lectora: CAS fallido
+    long fallos_escritura_ocupado = 0;             // escritora: escritora o lectoras activas
+    long fallos_escritura_cas = 0;                 // escritora: CAS fallido
 };
+
+// Suma de todos los intentos de admisión fallidos (E2).
+inline long total_fallos(const EstadisticasAtomicas& s) {
+    return s.fallos_lectura_ocupado + s.fallos_lectura_escritoras_esperando +
+           s.fallos_lectura_cas + s.fallos_escritura_ocupado + s.fallos_escritura_cas;
+}
 
 // Interfaz abstracta de control de acceso. Las implementaciones NO tocan el
 // Registro compartido ni realizan pausas: solo sincronizan.
