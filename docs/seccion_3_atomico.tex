@@ -1,0 +1,50 @@
+﻿\section{Dise\~no de \texttt{ControlAtomicoRW} (Parte II)}
+
+La clase \texttt{ControlAtomicoRW} implementa la pol\'itica de prioridad de escritores (\textbf{R4}) sin utilizar exclusi\'on mutua bloqueante (\texttt{std::mutex} ni \texttt{std::condition\_variable}), apoy\'andose \'unicamente en operaciones at\'omicas sobre una palabra de 64 bits y primitivas \emph{Compare-And-Swap} (CAS) mediante \texttt{compare\_exchange\_weak}.
+
+\subsection{Formato de la palabra empaquetada y cota de desbordamiento}
+
+Todo el estado de sincronizaci\'on reside en un \'unico atributo privado \texttt{std::atomic<std::uint64\_t> estado\_\{0\}}, validado en tiempo de compilaci\'on mediante \texttt{static\_assert(std::atomic<std::uint64\_t>::is\_always\_lock\_free)} para garantizar que la plataforma ejecuta las instrucciones at\'omicas directamente en hardware sin candados internos ocultos (\textbf{R9}). La disposici\'on de bits se organiza en tres campos disjuntos:
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{Bits 63--48} & \textbf{Bits 47--32} & \textbf{Bits 31--17} & \textbf{Bit 16} & \textbf{Bits 15--0} \\
+\hline
+Reservados (0) & \texttt{escritoras\_esperando} & Reservados (0) & \texttt{escritora\_activa} & \texttt{lectoras\_activas} \\
+16 bits & 16 bits (m\'ax. $65\,535$) & 15 bits & 1 bit (0 o 1) & 16 bits (m\'ax. $65\,535$) \\
+\hline
+\end{tabular}
+\end{center}
+
+Las m\'ascaras y desplazamientos asociados son:
+\begin{itemize}
+    \item \texttt{kMaskLectorasActivas = 0xFFFFULL} (desplazamiento $0$, unidad \texttt{1ULL}).
+    \item \texttt{kMaskEscritoraActiva = (1ULL << 16)} (bit $16$).
+    \item \texttt{kMaskEscritorasEsperando = (0xFFFFULL << 32)} (desplazamiento $32$, unidad \texttt{1ULL << 32}).
+\end{itemize}
+
+\textbf{Justificaci\'on de ausencia de desbordamiento:} El requisito \textbf{R1} acota el n\'umero total de hebras concurrentes a $L + E \le 1000$, con $L \ge 1$ y $E \ge 1$. Como cada campo de conteo dispone de $16$ bits sin signo, su capacidad m\'axima es $2^{16} - 1 = 65\,535 \gg 1000$. Incluso si todas las hebras lectoras ingresaran simult\'aneamente ($L \le 999$) o todas las escritoras esperaran a la vez ($E \le 999$), ninguno de los subcampos puede desbordarse ni invadir los bits adyacentes.
+
+\subsection{Condiciones de entrada/salida y punto de decisi\'on at\'omico (CAS)}
+
+Una lectura separada (\texttt{load()}) seguida de una escritura (\texttt{fetch\_add()}) introducir\'ia una condici\'on de carrera: entre la comprobaci\'on de que no hay escritoras esperando y el incremento de \texttt{lectoras\_activas}, una hebra escritora podr\'ia anunciarse, violando la prioridad de escritores (\textbf{R4}). Por ello, \texttt{compare\_exchange\_weak(esperado, nuevo)} act\'ua como \emph{punto de decisi\'on at\'omico}: la transici\'on solo tiene \'exito si la palabra completa conserva exactamente el mismo valor observado al evaluar el predicado.
+
+\begin{itemize}
+    \item \textbf{\texttt{entrar\_lectura()}:} Lee \texttt{esperado = estado\_.load()}. Si \texttt{escritora\_activa == 1} contabiliza \texttt{fallos\_lectura\_ocupado}; si no, y \texttt{escritoras\_esperando > 0}, contabiliza \texttt{fallos\_lectura\_escritoras\_esperando} (precedencia \textbf{R10}). Cuando ambos son cero, intenta el CAS hacia \texttt{esperado + kUnoLectoraActiva}. Si falla por interferencia concurrente o fallo espurio, incrementa \texttt{fallos\_lectura\_cas} y reintenta.
+    \item \textbf{\texttt{salir\_lectura()}:} Ejecuta \texttt{estado\_.fetch\_sub(kUnoLectoraActiva)}, decrementando at\'omicamente el conteo de lectoras activas sin alterar los dem\'as campos.
+    \item \textbf{\texttt{entrar\_escritura()}:} Primero anuncia su llegada mediante \texttt{estado\_.fetch\_add(kUnoEscritoraEsperando)}, incrementando \texttt{escritoras\_esperando} antes de competir por el recurso (\textbf{R9}). Desde ese instante, cualquier nueva lectora ve \texttt{escritoras\_esperando > 0} y cede el paso. En el bucle de reintento, si \texttt{escritora\_activa == 1} o \texttt{lectoras\_activas > 0}, contabiliza \texttt{fallos\_escritura\_ocupado}. Cuando ambos son cero, ejecuta un \'unico CAS hacia \texttt{(esperado - kUnoEscritoraEsperando) | kMaskEscritoraActiva}, descont\'andose de la espera y activando el acceso exclusivo en la misma instrucci\'on at\'omica.
+    \item \textbf{\texttt{salir\_escritura()}:} Ejecuta \texttt{estado\_.fetch\_sub(kMaskEscritoraActiva)}, limpiando el bit $16$ sin afectar a otras escritoras que permanezcan en espera.
+\end{itemize}
+
+\subsection{Espera activa y garant\'ia de progreso (no \emph{lock-free})}
+
+Cuando una hebra no cumple la condici\'on de admisi\'on o su CAS falla, reintenta en un ciclo activo invocando \texttt{std::this\_thread::yield()} para ceder el n\'ucleo al planificador del sistema operativo y reducir la contenci\'on sobre la l\'inea de cach\'e de \texttt{estado\_}, sin bloquearse en colas del kernel ni usar pausas temporales (\textbf{R9}).
+
+\textbf{Por qu\'e el algoritmo no es necesariamente \emph{lock-free}:} Una estructura o protocolo es \emph{lock-free} si garantiza progreso global del sistema en un n\'umero finito de pasos incluso cuando un subconjunto arbitrario de hebras queda suspendido indefinidamente. En \texttt{ControlAtomicoRW}, aunque la admisi\'on se resuelve sin mutex mediante CAS, el acceso al recurso compartido sigue siendo de exclusi\'on mutua l\'ogica. Consid\'erese el siguiente entrelazamiento:
+\begin{enumerate}
+    \item La hebra escritora $E_1$ completa exitosamente su CAS en \texttt{entrar\_escritura()}, dejando \texttt{escritora\_activa = 1}.
+    \item Antes de invocar \texttt{salir\_escritura()}, $E_1$ es desalojada por el planificador o queda suspendida indefinidamente dentro de la secci\'on cr\'itica.
+    \item Las restantes hebras lectoras $L_1 \dots L_m$ y escritoras $E_2 \dots E_n$ ejecutan sus ciclos de reintento: todas observan \texttt{escritora\_activa == 1}, contabilizan fallos por recurso ocupado e invocan \texttt{yield()}, pero ninguna puede completar su operaci\'on mientras $E_1$ no libere el bit $16$.
+\end{enumerate}
+Al depender el progreso global de que la hebra poseedora del acceso exclusivo avance y ejecute \texttt{salir\_escritura()}, el protocolo garantiza exclusi\'on mutua y prioridad de escritores sin candados del sistema operativo, pero no cumple la propiedad formal \emph{lock-free} (\textbf{R10}).
