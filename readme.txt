@@ -4,9 +4,9 @@ Problema de Lectores y Escritores en C++17 (Linux)
 
 Integrantes
 -----------
-- Integrante 1 (Core, Verificador y QA): <nombre> - <rol>
-- Integrante 2 (Parte I - Monitor):      <nombre> - <rol>
-- Integrante 3 (Parte II - Atómicos):    <nombre> - <rol>
+- Integrante 1 (Core, Verificador y QA): Bastián Pérez Aguayo
+- Integrante 2 (Parte I - Monitor): Nicolás Silva Paredes
+- Integrante 3 (Parte II - Atómicos): Cristobal Araya Lillo
 
 Estructura
 ----------
