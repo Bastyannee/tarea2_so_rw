@@ -132,3 +132,4 @@ Notas
   definir: thread_local int id_hebra = -1;
 - Cero alertas de ThreadSanitizer no demuestran ausencia de carreras: solo
   se analizan las intercalaciones que ocurrieron en esa ejecución.
+- Se declara el uso de Inteligencia Artificial en el proceso de desarrollo, como herramienta de apoyo. 
