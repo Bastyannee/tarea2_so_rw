@@ -1,0 +1,22 @@
+﻿\section{Discusi\'on Experimental y Conclusiones}
+
+\subsection{Impacto de la contenci\'on y la espera activa (\texttt{cond} vs. \texttt{atomic})}
+
+Los resultados de \textbf{E2} (promedios de $5$ ejecuciones con \texttt{notraza}) permiten contrastar el costo de bloquear hebras en el kernel (\texttt{MonitorRW}) frente a la espera activa en espacio de usuario (\texttt{ControlAtomicoRW}) bajo la misma pol\'itica de prioridad de escritores:
+
+\begin{itemize}
+    \item \textbf{Tiempo de CPU frente a tiempo de pared:} En configuraciones con pausas simuladas dentro del recurso (\texttt{C1}--\texttt{C3} y \texttt{C5}), ambas variantes exhiben tiempos de pared similares dominados por los \texttt{sleep\_for}. Sin embargo, el tiempo de CPU del proceso (\texttt{CLOCK\_PROCESS\_CPUTIME\_ID}) es sistem\'aticamente mayor en el modo \texttt{atomic}: mientras \texttt{cond} suspende a las hebras bloqueadas sin consumir ciclos de procesador, \texttt{atomic} mantiene a las hebras reintentando el ciclo CAS e invocando \texttt{std::this\_thread::yield()}, acumulando tiempo de CPU en todas las hebras activas.
+    \item \textbf{Alta contenci\'on sin pausas (\texttt{C4}: $L=8, E=8, K=10\,000$):} Al eliminar las pausas simuladas, la contenci\'on se concentra directamente en la variable de sincronizaci\'on. En \texttt{cond}, cada bloqueo y despertar implica cambios de contexto y llamadas al sistema sobre el \texttt{std::mutex}; en \texttt{atomic}, la admisi\'on se resuelve en espacio de usuario mediante instrucciones at\'omicas de hardware, aunque a costa de elevar los intentos fallidos (\texttt{fallos\_totales}) y la invalidaci\'on de l\'ineas de cach\'e entre n\'ucleos.
+    \item \textbf{Evidencia de prioridad de escritores:} En la configuraci\'on \texttt{C3} ($L=2, E=6$), el contador \texttt{fallos\_lectura\_escritoras\_esperando} registra un valor estrictamente positivo, confirmando que el registro previo mediante \texttt{fetch\_add(kUnoEscritoraEsperando)} bloquea efectivamente a las lectoras en cuanto existe al menos una escritora en espera.
+\end{itemize}
+
+\subsection{Equidad, inanici\'on y alcance de la verificaci\'on}
+
+Los experimentos de \textbf{E1} muestran el compromiso inherente entre rendimiento y equidad de cada pol\'itica:
+\begin{itemize}
+    \item \textbf{Prioridad de lectores (\texttt{cond lectores}):} Maximiza la concurrencia de lectura (\texttt{max\_lectoras\_simultaneas} alcanza hasta $L$), pero en escenarios asim\'etricos como \texttt{C5} ($L=8, E=1$, $\text{dur\_lec}=1000\,\mu\text{s}$) retrasa severamente a la escritora, provocando inanici\'on cuando llegan lectoras de forma continua.
+    \item \textbf{Prioridad de escritores (\texttt{cond escritores} y \texttt{atomic escritores}):} Protege la actualizaci\'on oportuna del registro reduciendo la espera de las escritoras en \texttt{C3}, a expensas de postergar a las lectoras (\texttt{espera\_lectura\_max\_us} crece proporcionalmente a la r\'afaga de escritoras).
+    \item \textbf{Pol\'itica justa (\texttt{cond fifo}):} Al asignar turnos consecutivos desde $0$ y permitir lectoras adyacentes solo cuando no hay escritoras con turno anterior, acota el tiempo m\'aximo de espera de ambos roles y elimina la inanici\'on por adelantamiento indefinido.
+\end{itemize}
+
+Finalmente, cabe destacar que obtener tiempos de ejecuci\'on bajos, ausencia de inanici\'on observada o cero alertas en \emph{ThreadSanitizer} (\texttt{-fsanitize=thread}) constituye evidencia emp\'irica s\'olida de correcto funcionamiento bajo las cargas probadas, pero no equivale a una demostraci\'on formal sobre todos los entrelazamientos posibles del planificador. La combinaci\'on de invariantes at\'omicas en tiempo de ejecuci\'on (\texttt{inconsistencias = 0}, \texttt{solapamientos = 0}) y la verificaci\'on exhaustiva de la traza de admisi\'on (\texttt{politica\_ok = SI}) permite auditar tanto la exclusi\'on mutua como el cumplimiento estricto de cada pol\'itica.

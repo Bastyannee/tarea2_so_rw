@@ -1,13 +1,26 @@
-// control_atomico_rw.hpp — Parte II: control con std::atomic (prioridad escritores).
-// STUB mínimo compilable dejado por Integrante 1.
-// TODO: Integrante 3 — implementar con CAS y contadores por hebra.
-#ifndef CONTROL_ATOMICO_RW_HPP
+﻿#ifndef CONTROL_ATOMICO_RW_HPP
 #define CONTROL_ATOMICO_RW_HPP
 
+#include <atomic>
+#include <cstdint>
 #include "control_rw.hpp"
 
 class ControlAtomicoRW : public ControlRW {
 public:
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+                  "std::atomic<std::uint64_t> debe ser siempre lock-free (R9)");
+
+    static constexpr int kShiftLectorasActivas = 0;
+    static constexpr std::uint64_t kMaskLectorasActivas = 0xFFFFULL;
+    static constexpr std::uint64_t kUnoLectoraActiva = 1ULL;
+
+    static constexpr int kBitEscritoraActiva = 16;
+    static constexpr std::uint64_t kMaskEscritoraActiva = (1ULL << kBitEscritoraActiva);
+
+    static constexpr int kShiftEscritorasEsperando = 32;
+    static constexpr std::uint64_t kMaskEscritorasEsperando = (0xFFFFULL << kShiftEscritorasEsperando);
+    static constexpr std::uint64_t kUnoEscritoraEsperando = (1ULL << kShiftEscritorasEsperando);
+
     ControlAtomicoRW();
 
     void entrar_lectura() override;
@@ -15,16 +28,18 @@ public:
     void entrar_escritura() override;
     void salir_escritura() override;
 
-    // Vuelca los contadores locales (thread_local) de la hebra actual en el
-    // acumulado global. Cada hebra la llama una vez antes de terminar.
     void acumular_estadisticas_hebra();
-
-    // Estadísticas acumuladas. Llamar tras el join() de todas las hebras.
     EstadisticasAtomicas obtener_estadisticas() const;
 
 private:
-    EstadisticasAtomicas estadisticas_;
-    // TODO: Integrante 3 — estado atómico (std::atomic<...>).
+    std::atomic<std::uint64_t> estado_{0};
+    std::atomic<long> total_entradas_lectura_{0};
+    std::atomic<long> total_entradas_escritura_{0};
+    std::atomic<long> total_fallos_lectura_ocupado_{0};
+    std::atomic<long> total_fallos_lectura_escritoras_esperando_{0};
+    std::atomic<long> total_fallos_lectura_cas_{0};
+    std::atomic<long> total_fallos_escritura_ocupado_{0};
+    std::atomic<long> total_fallos_escritura_cas_{0};
 };
 
-#endif // CONTROL_ATOMICO_RW_HPP
+#endif
