@@ -17,7 +17,6 @@ public:
     void salir_escritura() override;
 
     // Copia de la traza registrada (vacía si la traza está deshabilitada).
-    // Debe llamarse tras el join() de todas las hebras.
     std::vector<AnotacionTraza> obtener_traza() const;
 
 private:
